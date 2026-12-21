@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+/bin/
+/.venv/
+/.coverage
+/runtime/
+/stage/
+*.so
+*.so.*
+*.ugi
+*.ugo
+*.onnx
+*.safetensors
+*.log
