@@ -11,7 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
-WORKER = "sbin/itm_image_ai_sdk_server"
+from worker_selection import DEFAULT_WORKER, WORKERS, add_worker_option
+
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -22,7 +23,10 @@ def components(value: str) -> list[str]:
     return parts
 
 
-def read_allowlist(path: Path) -> list[tuple[list[str], str]]:
+def read_allowlist(
+    path: Path, worker: str = DEFAULT_WORKER
+) -> list[tuple[list[str], str]]:
+    executable = f"sbin/{WORKERS[worker]}"
     entries = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -30,7 +34,7 @@ def read_allowlist(path: Path) -> list[tuple[list[str], str]]:
         try:
             source, destination = line.split("\t")
             parts = components(destination)
-            if destination != WORKER and not (
+            if destination != executable and not (
                 len(parts) > 1 and parts[0] in {"libs", "workspace"}
             ):
                 raise ValueError("destination must be the worker, libs/, or workspace/")
@@ -39,7 +43,7 @@ def read_allowlist(path: Path) -> list[tuple[list[str], str]]:
             entries[destination] = components(source)
         except ValueError as exc:
             raise ValueError(f"allowlist line {number}: {exc}") from exc
-    if WORKER not in entries or not any(p.startswith("workspace/") for p in entries):
+    if executable not in entries or not any(p.startswith("workspace/") for p in entries):
         raise ValueError(
             "allowlist must include the stock worker and its workspace files"
         )
@@ -65,8 +69,11 @@ def open_source(root_fd: int, parts: list[str]) -> Iterator[BinaryIO]:
         os.close(directory)
 
 
-def import_runtime(source: Path, allowlist: Path, output: Path) -> int:
-    entries = read_allowlist(allowlist)
+def import_runtime(
+    source: Path, allowlist: Path, output: Path, worker: str = DEFAULT_WORKER
+) -> int:
+    entries = read_allowlist(allowlist, worker)
+    executable = f"sbin/{WORKERS[worker]}"
     source = source.resolve(strict=True)
     output = output.parent.resolve(strict=True) / output.name
     if output.is_relative_to(source):
@@ -92,7 +99,7 @@ def import_runtime(source: Path, allowlist: Path, output: Path) -> int:
                         target.open("xb") as copy,
                     ):
                         shutil.copyfileobj(stream, copy)
-                    target.chmod(0o700 if destination == WORKER else 0o600)
+                    target.chmod(0o700 if destination == executable else 0o600)
                 except OSError as exc:
                     raise OSError(
                         f"cannot copy allowlist entry {index}: {exc.strerror}"
@@ -111,6 +118,7 @@ def import_runtime(source: Path, allowlist: Path, output: Path) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    add_worker_option(parser)
     parser.add_argument(
         "--source", required=True, type=Path, help="mounted NAS export or local copy"
     )
@@ -128,7 +136,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
-        count = import_runtime(args.source, args.allowlist, args.output)
+        count = import_runtime(args.source, args.allowlist, args.output, args.worker)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"import-runtime: {exc}\n")
     print(f"Imported {count} files into a private runtime copy.")

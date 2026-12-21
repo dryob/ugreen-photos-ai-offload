@@ -18,8 +18,13 @@ import (
 var extension = regexp.MustCompile(`^\.[A-Za-z0-9_-]+$`)
 
 type bridge struct {
-	sdk   *grpc.ClientConn
-	stage string
+	sdk    *grpc.ClientConn
+	worker worker
+	stage  string
+}
+
+func (b bridge) register(server *grpc.Server) {
+	register(server, bridgeService, []grpc.MethodDesc{unary(bridgeService, "Ping", b.ping)}, []grpc.StreamDesc{{StreamName: "Execute", ClientStreams: true, Handler: b.execute}})
 }
 
 func (b bridge) ping(ctx context.Context, msg []byte) ([]byte, error) {
@@ -90,25 +95,27 @@ func (b bridge) execute(_ any, stream grpc.ServerStream) error {
 	if err != nil {
 		return err
 	}
-	req, err := parseRequest(header)
+	req, err := parseWorkerRequest(b.worker, header)
 	if err != nil || req.result != "" {
-		return status.Error(codes.InvalidArgument, "invalid inline ITM request")
+		return status.Error(codes.InvalidArgument, "invalid inline request for configured worker")
 	}
-	dir, err := os.MkdirTemp(b.stage, "batch-")
-	if err != nil {
-		return status.Error(codes.Internal, "cannot create staging directory")
-	}
-	defer os.RemoveAll(dir)
-	for i, path := range req.paths {
-		ext := filepath.Ext(path)
-		if !extension.MatchString(ext) {
-			ext = ""
+	if len(req.paths) != 0 {
+		dir, err := os.MkdirTemp(b.stage, "batch-")
+		if err != nil {
+			return status.Error(codes.Internal, "cannot create staging directory")
 		}
-		staged := filepath.Join(dir, strconv.Itoa(i)+ext)
-		if _, err := stageFile(stream, staged); err != nil {
-			return err
+		defer os.RemoveAll(dir)
+		for i, path := range req.paths {
+			ext := filepath.Ext(path)
+			if !extension.MatchString(ext) {
+				ext = ""
+			}
+			staged := filepath.Join(dir, strconv.Itoa(i)+ext)
+			if _, err := stageFile(stream, staged); err != nil {
+				return err
+			}
+			req.files[i]["file_path"], _ = json.Marshal(staged)
 		}
-		req.files[i]["file_path"], _ = json.Marshal(staged)
 	}
 	if _, err := frame(stream); !errors.Is(err, io.EOF) {
 		if err != nil {
@@ -118,11 +125,11 @@ func (b bridge) execute(_ any, stream grpc.ServerStream) error {
 	}
 	msg, err := req.encode()
 	if err != nil {
-		return status.Error(codes.InvalidArgument, "cannot encode ITM request")
+		return status.Error(codes.InvalidArgument, "cannot encode worker request")
 	}
 	out, err := sendRPC(stream.Context(), b.sdk, stockService, "Execute", msg)
 	if err != nil {
-		return status.Error(status.Code(err), "stock ITM worker RPC failed")
+		return status.Error(status.Code(err), "stock worker RPC failed")
 	}
 	return stream.SendMsg(&out)
 }

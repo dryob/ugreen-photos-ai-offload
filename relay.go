@@ -24,8 +24,13 @@ const fileAck = `{"data":null,"err":""}`
 
 type relay struct {
 	backend *grpc.ClientConn
+	worker  worker
 	roots   rootList
 	results string
+}
+
+func (r relay) register(server *grpc.Server) {
+	register(server, stockService, []grpc.MethodDesc{unary(stockService, "Ping", r.ping), unary(stockService, "Execute", r.execute)}, nil)
 }
 
 func (r relay) ping(ctx context.Context, msg []byte) ([]byte, error) {
@@ -67,9 +72,9 @@ func openMedia(root, tail string) (*os.File, error) {
 }
 
 func (r relay) execute(ctx context.Context, msg []byte) ([]byte, error) {
-	req, err := parseRequest(msg)
+	req, err := parseWorkerRequest(r.worker, msg)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid ITM image request")
+		return nil, status.Error(codes.InvalidArgument, "invalid request for configured worker")
 	}
 	for _, path := range req.paths {
 		if root, _ := mediaPath(r.roots, path); root == "" {
@@ -92,8 +97,8 @@ func (r relay) execute(ctx context.Context, msg []byte) ([]byte, error) {
 	}
 	// Keep filenames and NAS paths off the backend. Only the extension is needed
 	// for staging; the remaining fields stay intact for the SDK and native writer.
-	for i, item := range req.files {
-		item["file_path"], _ = json.Marshal("image" + filepath.Ext(req.paths[i]))
+	for i, path := range req.paths {
+		req.files[i]["file_path"], _ = json.Marshal("image" + filepath.Ext(path))
 	}
 	header, err := req.encode()
 	if err != nil {

@@ -1,4 +1,4 @@
-// Command photos-offload relays ITM image inference to an operator-owned CPU worker.
+// Command photos-offload relays inference to an operator-owned CPU worker.
 package main
 
 import (
@@ -22,6 +22,7 @@ const stockService = "aiconsole.InferServerService"
 const stockSocket = "/run/ugreen/grpc/com.ugreen.aiconsole.itm_image_ai_sdk_server.sock"
 const bridgeService = "photosoffload.Image"
 const maxEnvelope = 256 << 20 // Match the working relay's result-message allowance.
+const defaultListen = "127.0.0.1:18430"
 
 type mediaRoot struct{ prefix, resolved string }
 type rootList []mediaRoot
@@ -74,54 +75,110 @@ func run(args []string) error {
 	var listener net.Listener
 	switch args[0] {
 	case "relay":
-		socket := flags.String("socket", stockSocket, "local Photos Unix socket")
+		name := flags.String("worker", string(imageWorker), "worker: "+workerChoices)
+		socketFlag := flags.String("socket", "", "local Photos Unix socket (ITM Image has a default)")
 		backend := flags.String("backend", "", "worker bridge host:port (or local SSH tunnel endpoint)")
-		results := flags.String("result-root", "", "absolute existing Photos result directory")
+		results := flags.String("result-root", "", "absolute existing Photos result directory (ITM Image only)")
 		var roots rootList
+		var similar similarFlags
+		similar.bind(flags)
 		flags.Var(&roots, "media-root", "absolute authorized input directory; repeat for multiple roots")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		if _, _, err := net.SplitHostPort(*backend); err != nil || !filepath.IsAbs(*results) || filepath.Clean(*results) != *results || *results == "/" || len(roots) == 0 || !filepath.IsAbs(*socket) || flags.NArg() != 0 {
-			return errors.New("set --backend host:port, --result-root and at least one --media-root; use an absolute --socket")
+		w, err := selectWorker(*name)
+		if err != nil {
+			return err
+		}
+		socket, err := w.endpoint(*socketFlag)
+		if err != nil {
+			return err
+		}
+		if _, port, err := net.SplitHostPort(*backend); err != nil || port == "" || !filepath.IsAbs(socket) || flags.NArg() != 0 {
+			return errors.New("set --backend host:port and use an absolute --socket")
+		}
+		if w.hasMedia() && len(roots) == 0 {
+			return errors.New("image workers require at least one --media-root")
+		}
+		if w == imageWorker && (!filepath.IsAbs(*results) || filepath.Clean(*results) != *results || *results == "/") {
+			return errors.New("ITM Image requires an absolute, clean --result-root other than /")
+		}
+		if w != imageWorker && *results != "" {
+			return errors.New("--result-root is only supported for ITM Image")
+		}
+		index, err := similar.config()
+		if err != nil {
+			return err
+		}
+		if (w == "similar_cluster") != (index != nil) {
+			return errors.New("similar_cluster requires --index-root and --index-uid; other workers do not use them")
 		}
 		conn, err := client(*backend, dial("tcp"))
 		if err != nil {
 			return err
 		}
 		defer conn.Close()
-		r := relay{backend: conn, roots: roots, results: *results}
-		register(server, stockService, []grpc.MethodDesc{unary(stockService, "Ping", r.ping), unary(stockService, "Execute", r.execute)}, nil)
-		local, err := net.ListenUnix("unix", &net.UnixAddr{Name: *socket, Net: "unix"})
+		r := relay{backend: conn, worker: w, roots: roots, results: *results}
+		if index == nil {
+			r.register(server)
+		} else {
+			call := func(ctx context.Context, msg []byte) ([]byte, error) { return index.execute(ctx, r, msg) }
+			register(server, stockService, []grpc.MethodDesc{unary(stockService, "Ping", r.ping), unary(stockService, "Execute", call)}, nil)
+		}
+		local, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 		if err != nil {
 			return fmt.Errorf("listen on Photos socket (will not unlink an existing socket): %w", err)
 		}
 		defer local.Close()
-		if err := os.Chmod(*socket, 0660); err != nil {
+		if err := os.Chmod(socket, 0660); err != nil {
 			return err
 		}
 		listener = local
 	case "backend":
-		bind := flags.String("listen", "127.0.0.1:18430", "bridge listen address (use an SSH tunnel or a restricted trusted LAN)")
-		socket := flags.String("sdk-socket", stockSocket, "local stock ITM worker Unix socket")
-		stage := flags.String("stage", "", "existing private staging directory on the worker")
+		name := flags.String("worker", string(imageWorker), "worker: "+workerChoices)
+		bind := flags.String("listen", "", "bridge host:port (ITM Image defaults to "+defaultListen+")")
+		socketFlag := flags.String("sdk-socket", "", "local stock worker Unix socket (ITM Image has a default)")
+		stage := flags.String("stage", "", "existing private staging directory for image workers")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		if !filepath.IsAbs(*stage) || !filepath.IsAbs(*socket) || flags.NArg() != 0 {
-			return errors.New("set an absolute --stage and --sdk-socket")
+		w, err := selectWorker(*name)
+		if err != nil {
+			return err
 		}
-		st, err := os.Stat(*stage)
-		if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
-			return errors.New("--stage must be an existing private directory (0700)")
+		socket, err := w.endpoint(*socketFlag)
+		if err != nil {
+			return err
 		}
-		conn, err := client(*socket, dial("unix"))
+		if *bind == "" && w == imageWorker {
+			*bind = defaultListen
+		}
+		if _, port, err := net.SplitHostPort(*bind); w != imageWorker && (err != nil || port == "" || port == "0") {
+			return errors.New("non-default workers require an explicit --listen host:port")
+		}
+		if !filepath.IsAbs(socket) || flags.NArg() != 0 {
+			return errors.New("use an absolute --sdk-socket")
+		}
+		if w.hasMedia() {
+			if !filepath.IsAbs(*stage) {
+				return errors.New("image workers require an absolute --stage")
+			}
+			st, err := os.Stat(*stage)
+			if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
+				return errors.New("--stage must be an existing private directory (0700)")
+			}
+		}
+		conn, err := client(socket, dial("unix"))
 		if err != nil {
 			return err
 		}
 		defer conn.Close()
-		b := bridge{sdk: conn, stage: *stage}
-		register(server, bridgeService, []grpc.MethodDesc{unary(bridgeService, "Ping", b.ping)}, []grpc.StreamDesc{{StreamName: "Execute", ClientStreams: true, Handler: b.execute}})
+		b := bridge{sdk: conn, worker: w, stage: *stage}
+		if w == "similar_cluster" {
+			register(server, bridgeService, []grpc.MethodDesc{unary(bridgeService, "Ping", b.ping)}, []grpc.StreamDesc{similarBridge(b)})
+		} else {
+			b.register(server)
+		}
 		listener, err = net.Listen("tcp", *bind)
 		if err != nil {
 			return err

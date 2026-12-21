@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Start an authorized stock ITM worker without modifying it or its workspace."""
+"""Start an authorized stock worker without modifying it or its workspace."""
 
 import argparse
 import os
 from pathlib import Path
 
-WORKER = "itm_image_ai_sdk_server"
+from worker_selection import WORKERS, add_worker_option
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    add_worker_option(parser)
     parser.add_argument(
         "runtime", type=Path, help="private runtime returned by the importer"
     )
@@ -22,7 +23,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     root = args.runtime.resolve(strict=True)
-    exe = root / "sbin" / WORKER
+    exe = root / "sbin" / WORKERS[args.worker]
     library_dirs = [root / "libs", *(p.resolve(strict=True) for p in args.library_dir)]
     env = os.environ.copy()
     env.pop("LD_PRELOAD", None)
