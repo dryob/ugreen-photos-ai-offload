@@ -1,6 +1,6 @@
 # UGREEN Photos AI Offload
 
-Run [supported stock CPU workers](docs/workers.md) for UGREEN Photos on a separate Linux x86-64 machine you administer. The NAS still selects photos, dispatches work, writes the index and serves search. This project only moves the inference step. It includes no UGREEN binaries, model weights, photos or runtime libraries.
+Run [supported stock AI workers](docs/workers.md) for UGREEN Photos on a separate Linux x86-64 machine you administer. The NAS still selects photos, dispatches work, writes the index and serves search. This project only moves the inference step. It includes no UGREEN binaries, model weights, photos or runtime libraries.
 
 ```text
 Photos / Model Manager on NAS
@@ -25,7 +25,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/photos-offload .
 ## Install
 
 1. Read [Runtime import](docs/runtime.md). Use a read-only NAS export or a local copy of the **matching** stock worker, model workspace and libraries that you may copy and run on the worker host. The importer consumes only an explicit file list. Keep the export and imported copy outside the checkout.
-2. Follow [Worker setup, NAS activation and rollback](docs/install.md). First make an isolated call with a non-personal image, then enable the NAS overlay on a compatible, idle installation. For workers other than the default ITM Image, see [CPU workers](docs/workers.md). The overlay does not replace the file on disk and is not persistent across a NAS reboot.
+2. Follow [Worker setup, NAS activation and rollback](docs/install.md). First make an isolated call with a non-personal image, then enable the NAS overlay on a compatible, idle installation. For workers other than the default ITM Image, see [Stock workers](docs/workers.md). The overlay does not replace the file on disk and is not persistent across a NAS reboot.
 3. If anything fails, remove the single overlay as documented. Do not use a reindex or database edit to recover from a setup error.
 
 **Compatibility:** the wire reference is Photos `2.7.0.0208` / Model Manager `1.22.1.0090` and the corresponding stock workers. Updates can change the private interface. The project has not been exercised against a live Photos index writer.

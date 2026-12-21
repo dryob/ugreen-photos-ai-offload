@@ -1,4 +1,4 @@
-# CPU workers
+# Stock workers
 
 Use one SDK process, one bridge listener and one NAS relay per worker. Keep the stock executable and all model files in a private authorized runtime; see [Runtime import](runtime.md). API and worker names are different for sensitive content and similarity.
 
@@ -6,12 +6,13 @@ Use one SDK process, one bridge listener and one NAS relay per worker. Keep the 
 | --- | --- | --- |
 | `itm_image` (default) | `itm_image_ai_sdk_server` | NAS result file, or inline when no result path is supplied |
 | `itm_text` | `itm_text_ai_sdk_server` | Inline text embedding, no image transfer |
+| `ocr` | `ocr_ai_sdk_server` | Inline recognized text and boxes; Photos owns indexing |
 | `mainbody_recognition` | `mainbody_recognition_ai_sdk_server` | Inline object boxes |
 | `save_head` | `save_head_ai_sdk_server` | Inline face detections, landmarks and embeddings |
 | `nsfw` | `porn_ai_sdk_server` | Inline sensitive-content classification |
 | `similar_cluster` | `similar_cluster_ai_sdk_server` | Inline similarity result and NAS index replacement |
 
-The relay/bridge paths were checked in isolation against unmodified stock CPU workers on Linux x86-64. The similarity check continued after restarting the bridge and relay; a new stock process then read back the returned index. The project does not claim compatibility with every Photos firmware or verification against a live Photos database writer. OCR is not supported by this build: the tested stock OCR worker selected an unavailable GPU despite a CPU request. Custom learning and GPU execution are not supported. ITM embeddings need not be identical across different batching contexts.
+The relay/bridge paths were checked in isolation on Linux x86-64. The similarity check continued after restarting the bridge and relay; a new stock process then read back the returned index. The project does not claim compatibility with every Photos firmware or verification of this relay against a live Photos database writer. Custom learning is not supported. ITM embeddings need not be identical across different batching contexts.
 
 ## Configure another worker
 
@@ -39,6 +40,12 @@ exec /opt/photos-offload/photos-offload relay --worker itm_text \
 ```
 
 For each image-based worker, add `--stage` to its bridge and one or more `--media-root` values to its NAS launcher. Use a private, separate staging directory. `--result-root` is only for `itm_image`; other workers return their regular SDK response, not an ITM result file. ITM Text accepts no image paths. Use the NAS worker's actual binary path for the reversible bind mount, adapting [the ITM Image example](install.md#nas-overlay) without changing original files. Smoke test separately from any existing library before applying the mount.
+
+## OCR
+
+The relay accepts the stock `ocr` operation and returns its inline response without generating a result file. Use `--worker ocr` for import, bridge and relay, and explicitly set their respective Unix sockets. The bridge connects to the authorized OCR SDK you start separately. It doesn't supply a device selector or make a GPU-dependent SDK work on a CPU-only host. The tested stock OCR version tried Intel integrated graphics and returned application error 500 on a host without compatible graphics even when the request named CPU. That same version recognized synthetic text when run with its compatible Intel GPU runtime. Confirm the intended worker and its installed runtime can return actual recognized text before connecting Photos.
+
+Test with text drawn into an image but absent from its filename. First compare the worker's returned text with the known text; then have Photos index the image and confirm that its text search returns that exact image. A successful RPC without recognized text does not establish either step. Keep the original worker on any mixed library: a Photos view filtered to one folder or account does not restrict background dispatch. Do not use a narrow relay root as a filter on that queue; an out-of-scope batch rejected by the relay can be marked done by Photos.
 
 ## Similarity and duplicate detection
 

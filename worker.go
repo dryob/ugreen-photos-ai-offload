@@ -11,12 +11,12 @@ type worker string
 
 const imageWorker worker = "itm_image"
 
-const workerChoices = "itm_image, itm_text, mainbody_recognition, save_head, nsfw, similar_cluster"
+const workerChoices = "itm_image, itm_text, ocr, mainbody_recognition, save_head, nsfw, similar_cluster"
 
 func selectWorker(name string) (worker, error) {
 	w := worker(name)
 	switch w {
-	case imageWorker, "itm_text", "mainbody_recognition", "save_head", "nsfw", "similar_cluster":
+	case imageWorker, "itm_text", "ocr", "mainbody_recognition", "save_head", "nsfw", "similar_cluster":
 		return w, nil
 	}
 	return "", fmt.Errorf("--worker must be one of %s", workerChoices)
